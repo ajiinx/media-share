@@ -9,12 +9,12 @@ import {
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 
+const storage = config.STORAGE;
 const s3 = new S3Client({
-  region: config.AWS_REGION,
-  credentials: {
-    accessKeyId: config.AWS_ACCESS_KEY_ID,
-    secretAccessKey: config.AWS_SECRET_ACCESS_KEY,
-  },
+  region: storage.region,
+  credentials: storage.credentials,
+  ...(storage.endpoint && { endpoint: storage.endpoint }),
+  ...(storage.forcePathStyle && { forcePathStyle: true }),
 });
 
 const LOCAL_UPLOADS_DIR = "uploads";
@@ -45,7 +45,7 @@ async function runMigration() {
       try {
         await s3.send(
           new HeadObjectCommand({
-            Bucket: config.AWS_BUCKET_NAME,
+            Bucket: storage.bucketName,
             Key: file.storageKey,
           })
         );
@@ -57,7 +57,7 @@ async function runMigration() {
       }
 
       if (existsInS3) {
-        console.log(`  [SKIPPED] Already exists in S3.`);
+        console.log(`  [SKIPPED] Already exists in ${storage.provider}.`);
         skipped++;
         continue;
       }
@@ -77,13 +77,13 @@ async function runMigration() {
       try {
         await s3.send(
           new PutObjectCommand({
-            Bucket: config.AWS_BUCKET_NAME,
+            Bucket: storage.bucketName,
             Key: file.storageKey,
             Body: fileBuffer,
             ContentType: file.contentType || "application/octet-stream",
           })
         );
-        console.log(`  [SUCCESS] Uploaded to S3.`);
+        console.log(`  [SUCCESS] Uploaded to ${storage.provider}.`);
         migrated++;
         
         // Note: we're intentionally not deleting the local file yet to be safe.

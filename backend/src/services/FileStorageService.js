@@ -8,12 +8,12 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "../config/config.js";
 
+const storage = config.STORAGE;
 const s3 = new S3Client({
-  region: config.AWS_REGION,
-  credentials: {
-    accessKeyId: config.AWS_ACCESS_KEY_ID,
-    secretAccessKey: config.AWS_SECRET_ACCESS_KEY,
-  },
+  region: storage.region,
+  credentials: storage.credentials,
+  ...(storage.endpoint && { endpoint: storage.endpoint }),
+  ...(storage.forcePathStyle && { forcePathStyle: true }),
 });
 
 export const FileStorageService = {
@@ -21,7 +21,7 @@ export const FileStorageService = {
     try {
       const fileBuffer = await fs.readFile(tempPath);
       const command = new PutObjectCommand({
-        Bucket: config.AWS_BUCKET_NAME,
+        Bucket: storage.bucketName,
         Key: storageKey,
         Body: fileBuffer,
         ContentType: contentType || "application/octet-stream",
@@ -40,7 +40,7 @@ export const FileStorageService = {
         sizeBytes,
       };
     } catch (err) {
-      console.error("Failed to store file in S3:", err);
+      console.error(`Failed to store file using ${storage.provider}:`, err);
       throw err;
     }
   },
@@ -49,12 +49,15 @@ export const FileStorageService = {
     if (!storageKey) return;
     try {
       const command = new DeleteObjectCommand({
-        Bucket: config.AWS_BUCKET_NAME,
+        Bucket: storage.bucketName,
         Key: storageKey,
       });
       await s3.send(command);
     } catch (err) {
-      console.warn(`Failed to delete S3 object ${storageKey}:`, err.message);
+      console.warn(
+        `Failed to delete ${storage.provider} object ${storageKey}:`,
+        err.message,
+      );
     }
   },
 
@@ -73,7 +76,7 @@ export const FileStorageService = {
     }
     
     const command = new GetObjectCommand({
-      Bucket: config.AWS_BUCKET_NAME,
+      Bucket: storage.bucketName,
       Key: storageKey,
       ResponseContentDisposition: `${disposition}; filename="${encodeURIComponent(filename)}"`,
       ResponseContentType: contentType || "application/octet-stream",
