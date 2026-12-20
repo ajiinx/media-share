@@ -78,32 +78,32 @@ Health checks:
 
 ## AI Development Experience – Code0
 
-The following activities were completed with Code0 during this project.
+The entries below reflect Code0 activities confirmed in the project conversation and current repository. No independent developer verification is claimed where none was recorded.
 
-### 1. Understanding the project structure
+### 1. Analyzing the existing application
 
-- **Task:** Identify the frontend/backend architecture, dependencies, and configuration.
-- **Code0 assistance:** Inspected the repository structure, README files, and package manifests.
-- **Independent review:** No separate developer verification is recorded in this session; Code0 checked the summary against the checked-out project files.
-- **Outcome:** Confirmed a React/Vite TypeScript frontend and an Express/Mongoose backend with S3 file storage. No files were changed during the analysis.
+- **Task:** Understand the existing frontend/backend structure, dependencies, and configuration before proposing changes.
+- **Code0 assistance:** Inspected the project tree, READMEs, and package manifests.
+- **My independent verification:** No separate developer verification was recorded; this was a read-only analysis.
+- **Outcome:** Identified a React/Vite TypeScript client and an Express/Mongoose API using S3-compatible object storage. No project files were changed for this activity.
 
 ### 2. Tracing the frontend sharing workflow
 
-- **Task:** Understand upload, routing, and shared-file access in the UI.
-- **Code0 assistance:** Reviewed the React routes, upload/download pages, API client, and file API helpers.
-- **Independent review:** No separate developer verification is recorded in this session; Code0 traced the behavior through the source files.
-- **Outcome:** Mapped the upload settings, share-link and QR flows, password prompt, preview, and download behavior.
+- **Task:** Follow how users upload files and open shared links.
+- **Code0 assistance:** Reviewed `App.tsx`, `UploadPage.tsx`, `DownloadPage.tsx`, and the frontend API helpers.
+- **My independent verification:** No separate developer verification was recorded; Code0 traced these flows through the source.
+- **Outcome:** Mapped upload settings, QR/link sharing, password entry, preview, and download interactions.
 
 ### 3. Tracing backend APIs and persistence
 
-- **Task:** Understand file API handling, MongoDB metadata, storage, and cleanup.
-- **Code0 assistance:** Reviewed the Express routes, controllers, services, Mongoose model, storage integration, and cleanup job.
-- **Independent review:** No separate developer verification is recorded in this session; Code0 checked the documented API summary against the backend source.
-- **Outcome:** Confirmed the upload, metadata, content-access, and QR endpoints; MongoDB stores file metadata while S3-compatible object storage holds file bytes. Preview/download access increments the view count, and scheduled cleanup removes expired or exhausted files.
+- **Task:** Understand how file API requests, metadata, storage, and expiry cleanup are handled.
+- **Code0 assistance:** Traced the Express routes through controllers and services to the Mongoose model, object storage, and cleanup scheduler.
+- **My independent verification:** No separate developer verification was recorded; Code0 checked the API summary against the backend source.
+- **Outcome:** Mapped upload, metadata, content-access, and QR endpoints; MongoDB stores file metadata, while the object store holds file bytes.
 
 ### 4. Adding provider-selectable object storage
 
 - **Task:** Support AWS S3 and Cloudflare R2 through `STORAGE_PROVIDER`.
-- **Code0 assistance:** Refactored shared storage configuration and the AWS SDK v3 client, added provider-configuration tests, and documented the environment setup.
-- **Verification:** Checked the implementation and examples against the backend configuration and storage-service callers. `cd backend && node --test` passed all 6 tests, and the planned JavaScript syntax checks passed.
-- **Outcome:** AWS remains the default; R2 uses the S3-compatible API, provider-specific configuration validation, and an account-derived or custom endpoint. Live provider operations were not tested because no cloud credentials were used.
+- **Code0 assistance:** Updated provider configuration, the shared AWS SDK v3 S3 client, the storage migration script, provider tests, and environment documentation.
+- **My independent verification:** No separate developer-run verification was recorded. Code0 ran `cd backend && node --test` (6 tests passed) and the planned backend syntax checks; live AWS/R2 operations were not tested.
+- **Outcome:** AWS remains the default and R2 can be selected with provider-specific configuration and an account-derived or custom endpoint. No new dependency was added.
