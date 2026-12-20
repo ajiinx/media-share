@@ -65,6 +65,7 @@ function DownloadFilePage({ token }: { token: string }) {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [downloadLoading, setDownloadLoading] = useState(false)
   const [error, setError] = useState("")
+  const [passwordError, setPasswordError] = useState("")
   const [contentError, setContentError] = useState("")
   const [previewUrl, setPreviewUrl] = useState("")
   const [qrOpen, setQrOpen] = useState(false)
@@ -101,15 +102,28 @@ function DownloadFilePage({ token }: { token: string }) {
   }, [currentMetadata])
 
   const loadMetadata = useCallback(
-    async (nextPassword = password) => {
+    async (nextPassword = password, fromUnlock = false) => {
+      if (fromUnlock && nextPassword.trim() === "") {
+        setPasswordError("Please enter the password.")
+        return
+      }
+
       const requestId = ++metadataRequest.current
       setUnlocking(true)
       setError("")
+      setPasswordError("")
 
       try {
         const nextMetadata = await getFileMetadata(token, nextPassword)
         if (requestId !== metadataRequest.current) return
         setMetadata(nextMetadata)
+        if (
+          fromUnlock &&
+          nextMetadata.passwordProtected &&
+          !nextMetadata.passwordVerified
+        ) {
+          setPasswordError("Incorrect password. Please try again.")
+        }
       } catch (metadataError) {
         if (requestId !== metadataRequest.current) return
         setError(errorMessage(metadataError))
@@ -218,18 +232,22 @@ function DownloadFilePage({ token }: { token: string }) {
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleCopyUrl} aria-label="Copy share URL">
-              <Copy className="mr-2 size-4" />
-              Copy URL
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => setQrOpen(true)}
-              aria-label="Show QR code"
-            >
-              <QrCode className="size-4" />
-            </Button>
+            {!(currentError && !currentMetadata) && (
+              <>
+                <Button variant="outline" size="sm" onClick={handleCopyUrl} aria-label="Copy share URL">
+                  <Copy className="mr-2 size-4" />
+                  Copy URL
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setQrOpen(true)}
+                  aria-label="Show QR code"
+                >
+                  <QrCode className="size-4" />
+                </Button>
+              </>
+            )}
             <ModeToggle />
           </div>
         </header>
@@ -252,25 +270,36 @@ function DownloadFilePage({ token }: { token: string }) {
                   title="Password required"
                   body="Enter the password to reveal file details and enable preview or download."
                 >
-                  <div className="mt-5 flex w-full gap-2">
-                    <label htmlFor="file-password" className="sr-only">File password</label>
-                    <Input
-                      id="file-password"
-                      placeholder="Enter password"
-                      type="password"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          void loadMetadata(password)
-                        }
-                      }}
-                    />
-                      <Button disabled={unlocking} onClick={() => loadMetadata(password)}>
+                  <div className="mt-5 w-full space-y-2">
+                    <div className="flex w-full gap-2">
+                      <label htmlFor="file-password" className="sr-only">File password</label>
+                      <Input
+                        id="file-password"
+                        placeholder="Enter password"
+                        type="password"
+                        value={password}
+                        aria-invalid={Boolean(passwordError)}
+                        onChange={(event) => {
+                          setPassword(event.target.value)
+                          if (passwordError) setPasswordError("")
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            void loadMetadata(password, true)
+                          }
+                        }}
+                      />
+                      <Button disabled={unlocking} onClick={() => loadMetadata(password, true)}>
                         {unlocking && <Loader2 className="mr-2 size-4 animate-spin" />}
                         Unlock
                       </Button>
                     </div>
+                    {passwordError && (
+                      <p role="alert" className="text-left text-sm text-destructive">
+                        {passwordError}
+                      </p>
+                    )}
+                  </div>
                   </EmptyState>
                 )}
 
@@ -430,7 +459,11 @@ function DownloadFilePage({ token }: { token: string }) {
                 icon={<FileUp className="size-4" />}
                 label="Size"
                 value={
-                  currentMetadata ? formatBytes(currentMetadata.sizeBytes) : "Checking..."
+                  locked
+                    ? "Hidden"
+                    : currentMetadata
+                      ? formatBytes(currentMetadata.sizeBytes)
+                      : "Checking..."
                 }
               />
               <InfoTile

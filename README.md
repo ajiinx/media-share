@@ -1,214 +1,257 @@
 # Media Share
 
-Temporary media sharing application with anonymous uploads, secure links, expiry windows, optional passwords, previews, downloads, QR sharing, and scheduled cleanup.
+Temporary media sharing application with anonymous uploads, shareable links, expiry windows, view limits, optional password protection, previews, downloads, QR sharing, and scheduled cleanup.
+
+## Problem Statement
+
+Sharing temporary files or media quickly often requires creating accounts, keeping permanent cloud links online, or manually remembering to delete sensitive files later. Media Share solves this by letting users upload a file without an account, apply automatic expiry and view limits (with optional password protection and custom aliases), share it via link or QR code, and rely on scheduled cleanup to delete expired or exhausted metadata and stored objects automatically.
 
 ## Projects
 
-- `frontend`: React + Vite client
-- `backend`: Node.js/Express API used by the current frontend integration
+- `frontend`: React + Vite TypeScript client
+- `backend`: Node.js/Express REST API backed by MongoDB and S3-compatible object storage
 
-## Features
+## Features and Functionality
 
-- Anonymous file upload with configurable expiry and view limits.
-- Optional password protection and custom link aliases.
-- Shareable links, QR codes, image/video previews, and downloads.
-- Scheduled removal of expired or exhausted files.
-- AWS S3 or Cloudflare R2 object storage selected with `STORAGE_PROVIDER`.
+- Anonymous file upload with drag-and-drop or file picker, upload progress bar, and cancellation.
+- Configurable expiry (`10 minutes`, `1 hour`, `24 hours`) and view limits (`1`, `3`, `10`, or unlimited).
+- Optional password protection (bcrypt-hashed on the backend) and optional custom URL alias.
+- Shareable short links using 12-character collision-safe tokens (legacy 5-character tokens remain supported), plus generated PNG QR codes.
+- File access page with countdown timer, remaining-views indicator, inline image/video previews, and direct downloads via short-lived presigned URLs.
+- Automatic background cleanup (`node-cron`) that removes expired or view-exhausted records and objects; MongoDB records are retained if object deletion fails so cleanup can retry.
+- Configurable object storage supporting **AWS S3** and **Cloudflare R2** via `STORAGE_PROVIDER` using AWS SDK v3, with no application code changes needed to switch providers.
+- Security hardening including Helmet headers, CORS origin restriction, global and upload rate limiting, `express-validator` request validation, `Cache-Control: no-store` on sensitive responses, and forced `attachment` disposition for dangerous MIME types (e.g., HTML, SVG, JS, XML).
 
-## Technologies
+## Technologies Used
 
-- Frontend: React 19, TypeScript, Vite, React Router, Tailwind CSS.
-- Backend: Node.js, Express, Multer, express-validator, Helmet, and express-rate-limit.
-- Data: MongoDB through Mongoose.
-- Object storage: AWS SDK for JavaScript v3 S3 client and presigner, compatible with AWS S3 and Cloudflare R2.
+- **Frontend:** React 19, TypeScript, Vite 7, React Router 7, Tailwind CSS 4, Radix UI / shadcn components, Lucide icons, Sonner toasts.
+- **Backend:** Node.js, Express 4, Multer, `express-validator`, Helmet, `express-rate-limit`, `bcrypt`, `node-cron`, `qrcode`.
+- **Database:** MongoDB with Mongoose 8.
+- **Object Storage:** AWS SDK for JavaScript v3 (`@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`), compatible with AWS S3 and Cloudflare R2.
+- **Testing:** Node.js built-in test runner (`node --test`), `node --check`, Vite/TypeScript build, and ESLint.
 
-## Architecture
-
-The React application calls the Express API using `VITE_API_BASE_URL`. Express validates and rate-limits upload and file-access requests. MongoDB stores file metadata, expiry and view counts, and password hashes; file bytes are stored in the selected S3-compatible object store. The backend returns short-lived presigned URLs for file access, and a scheduled job cleans up expired or exhausted records and objects.
-
-## Project structure
+## Application Architecture
 
 ```text
-backend/
-  scripts/       # Local-file migration utility
-  src/config/    # Environment and database/storage configuration
-  src/controllers/
-  src/middlewares/
-  src/models/    # Mongoose schemas
-  src/routes/
-  src/scheduler/ # Expired-file cleanup
-  src/services/  # File metadata and object storage
-  test/          # Backend configuration tests
-frontend/
-  src/api/       # API client and file endpoints
-  src/components/
-  src/hooks/
-  src/pages/     # Upload and download views
-  src/types/
+React + Vite Frontend (VITE_API_BASE_URL)
+        │  HTTP / JSON / multipart uploads
+        ▼
+Express API (Helmet, CORS, rate-limit, express-validator, Multer)
+   ├── SharedFileService ──► MongoDB (Mongoose: metadata, expiry, view counts, bcrypt passwordHash)
+   ├── FileStorageService ─► AWS SDK v3 S3Client (STORAGE_PROVIDER=aws | r2)
+   │                             ├── PutObject (upload) / DeleteObject (cleanup)
+   │                             └── Presigned GetObject URL (15-min expiry, inline or attachment)
+   ├── QRCode generator ──► PNG QR image for the public share URL
+   └── Cleanup Scheduler ──► node-cron job removing expired / exhausted objects + DB records
 ```
 
-## Current Production Path
+- MongoDB stores metadata only (`name`, `token`, `alias`, `storageKey`, `contentType`, `sizeBytes`, `expiryTime`, `maxViews`, `currentViews`, `passwordHash`); file bytes live in the selected S3-compatible object store.
+- View consumption uses an atomic `findOneAndUpdate` check so concurrent requests cannot exceed `maxViews`.
+- Locked password-protected metadata responses redact `name`, `sizeBytes`, `previewUrl`, and `downloadUrl`.
 
-The React frontend is configured to call the Node backend at `APP_API_BASE_URL` / `VITE_API_BASE_URL`.
+## Project Structure
 
-## Frontend
-
-```bash
-cd frontend
-npm install
-npm run build
+```text
+.
+├── .gitignore                 # Root ignore rules for secrets, deps, builds, uploads
+├── README.md
+├── backend/
+│   ├── .env.example           # Placeholder backend environment variables
+│   ├── server.js              # Entry point (DB connect, cron start, graceful shutdown)
+│   ├── scripts/
+│   │   └── migrate-to-s3.js   # Local-file migration utility
+│   ├── src/
+│   │   ├── app.js             # Express app, Helmet, CORS, rate limit, routes, errors
+│   │   ├── config/            # config.js, db.js, storageConfig.js
+│   │   ├── controllers/       # SharedFileController.js
+│   │   ├── middlewares/       # globalErrorHandler.js
+│   │   ├── models/            # SharedFile.js Mongoose schema
+│   │   ├── routes/            # fileRoutes.js
+│   │   ├── scheduler/         # cleanupJob.js
+│   │   ├── services/          # FileStorageService.js, SharedFileService.js
+│   │   └── utils/             # fileToken.js
+│   └── test/
+│       ├── sharedFileService.test.js
+│       └── storageConfig.test.js
+└── frontend/
+    ├── .env.example           # Placeholder frontend environment variables
+    ├── tsconfig.app.json      # TypeScript config (includes vite/client types)
+    └── src/
+        ├── api/               # client.ts (upload progress/cancel), files.ts
+        ├── components/        # UI primitives, share cards, QR dialog
+        ├── hooks/             # use-countdown.ts
+        ├── lib/               # clipboard & formatting helpers
+        ├── pages/             # UploadPage.tsx, DownloadPage.tsx
+        └── types/             # TypeScript API response types
 ```
 
-Required env vars:
+## Installation Instructions
+
+1. Clone the repository and enter the project directory.
+2. Install backend dependencies:
+   ```bash
+   cd backend
+   npm install
+   ```
+3. Install frontend dependencies:
+   ```bash
+   cd ../frontend
+   npm install
+   ```
+
+## Environment Variable Configuration
+
+Copy each `.env.example` file to `.env` and fill in your own test/local values. **Never commit `.env` files or real credentials.**
+
+### Backend (`backend/.env`, from `backend/.env.example`)
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PORT` | No (default `8081`) | Express server port |
+| `NODE_ENV` | No (default `development`) | Runtime environment (`development` includes error stacks) |
+| `MONGO_URI` | Yes | MongoDB connection string (use an isolated test database for QA) |
+| `APP_PUBLIC_BASE_URL` | Yes | Allowed frontend origin(s) for CORS and generated share URLs (comma-separated) |
+| `APP_API_BASE_URL` | Yes | Public base URL of the backend API (used in metadata/QR URLs) |
+| `APP_MAX_FILE_SIZE` | No (default `52428800`) | Max upload size in bytes (example uses `10485760`, 10 MB) |
+| `APP_CLEANUP_CRON` | No (default `0 */2 * * * *`) | 6-field `node-cron` schedule (with seconds) for cleanup |
+| `STORAGE_PROVIDER` | No (default `aws`) | Storage backend selector: `aws` or `r2` |
+| `AWS_ACCESS_KEY_ID` | When `STORAGE_PROVIDER=aws` | AWS IAM access key ID |
+| `AWS_SECRET_ACCESS_KEY` | When `STORAGE_PROVIDER=aws` | AWS IAM secret access key |
+| `AWS_REGION` | When `STORAGE_PROVIDER=aws` | AWS S3 bucket region |
+| `AWS_BUCKET_NAME` | When `STORAGE_PROVIDER=aws` | AWS S3 bucket name |
+| `R2_ACCOUNT_ID` | When `STORAGE_PROVIDER=r2` (unless `R2_ENDPOINT` set) | Cloudflare account ID used to derive `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` |
+| `R2_ACCESS_KEY_ID` | When `STORAGE_PROVIDER=r2` | Cloudflare R2 S3-compatible access key ID |
+| `R2_SECRET_ACCESS_KEY` | When `STORAGE_PROVIDER=r2` | Cloudflare R2 S3-compatible secret access key |
+| `R2_BUCKET_NAME` | When `STORAGE_PROVIDER=r2` | Cloudflare R2 bucket name |
+| `R2_ENDPOINT` | Optional (`r2`) | Custom HTTP/HTTPS S3-compatible endpoint override |
+
+Only the selected provider's credentials are validated and required at startup. Switching between AWS S3 and Cloudflare R2 requires only changing `STORAGE_PROVIDER` and setting that provider's variables.
+
+### Frontend (`frontend/.env`, from `frontend/.env.example`)
 
 ```env
 VITE_API_BASE_URL=http://localhost:8081
 VITE_PUBLIC_BASE_URL=http://localhost:5173
+VITE_NODE_ENV=development
 ```
 
-## Node Backend
+## Running Frontend and Backend
 
-```bash
-cd backend
-npm install
-npm run dev
-```
+1. Configure a disposable/test MongoDB database and a test Cloudflare R2 or AWS S3 bucket in `backend/.env`.
+2. Start the backend:
+   ```bash
+   cd backend
+   npm run dev
+   ```
+   (Use `npm start` for a non-watching Node process.)
+3. In a second terminal, start the frontend:
+   ```bash
+   cd frontend
+   npm run dev
+   ```
+4. Open `http://localhost:5173` in a browser.
 
-Create `backend/.env` from `backend/.env.example`. The backend requires MongoDB, public/API URLs, and credentials for the selected storage provider. Configure `STORAGE_PROVIDER=aws` (or omit it to default to AWS) with the documented `AWS_*` values, or set `STORAGE_PROVIDER=r2` with the documented `R2_*` values. Do not commit `.env` files or real credentials.
+Health checks: `GET /health` and `GET /`.
 
-## Run locally
+### API Summary
 
-1. Configure a **disposable local/test MongoDB database** and a test AWS S3 or R2 bucket; set their connection/credentials in `backend/.env`. Do not use production resources for testing.
-2. Start the backend with `cd backend && npm install && npm run dev`.
-3. Set `VITE_API_BASE_URL=http://localhost:8081` and `VITE_PUBLIC_BASE_URL=http://localhost:5173` in `frontend/.env`.
-4. Start the frontend in a second terminal with `cd frontend && npm install && npm run dev`.
-5. In the browser, select a file, choose expiry/view limits, optionally set a password, upload, then open the returned share link to try metadata, password unlock, preview/download, and QR sharing.
+- `POST /api/files` — upload a file (`multipart/form-data`: `file`, optional `expiry`, `maxViews`, `alias`, `password`)
+- `GET /api/files/:token` — fetch metadata (optional `X-File-Password` header or `password` query parameter)
+- `GET /api/files/:token/content?download=true|false` — atomically consume a view and return a 15-minute presigned object URL
+- `GET /api/files/:token/qr` — return a PNG QR code image for the public share URL
 
-There are no screenshots or recorded browser demonstrations in this repository. The steps above describe how to try the application locally; they are not evidence that the full workflow has been tested.
+## Screenshots and Demonstration Instructions
 
-## Security and repository hygiene
+No screenshots or recordings are committed in the repository. To demonstrate the application locally:
 
-- `backend/.gitignore` and `frontend/.gitignore` ignore `.env` files and generated directories. The two example environment files contain placeholders.
-- A tracked-filename check found the two `.env.example` files only; this does not audit Git history or prove credentials were never committed.
-- The repository has no root `.gitignore`; root-level secret/config files are not covered by the nested ignore rules.
-- The application has no user accounts or authentication. A share token is a bearer link; optional file passwords are checked by the backend.
-
-## Known limitations
-
-- MongoDB CRUD and connectivity, HTTP API requests, browser interactions, AWS/R2 object operations, and full frontend-to-backend workflows have not been verified in an isolated test environment.
-- No frontend interaction or end-to-end testing framework is configured.
-- The frontend and backend must be configured with matching URLs, CORS origins, database and selected object-storage settings.
-- The README's local demo requires user-provided test MongoDB and storage resources; live provider credentials are not included.
-
-## Screenshots and demonstration
-
-No screenshots or video are currently included. Use the local run steps above to demonstrate the upload, generated link/QR, password prompt, preview, and download flows after configuring isolated test services.
-
-Health checks:
-
-- `GET /health`
-- `GET /`
-
-## API Summary
-
-- `POST /api/files` uploads a file
-- `GET /api/files/{token}` returns metadata
-- `GET /api/files/{token}/content?download=true|false` returns a short-lived presigned object URL
-- `GET /api/files/{token}/qr` returns a QR code image
-
-## Production Notes
-
-- CORS must include the frontend origin.
-- File and request limits are enforced by the backend.
-- Expired or exhausted files are removed by the cleanup job.
-- File objects are stored in AWS S3 or Cloudflare R2 using the AWS SDK v3 S3 API. Set `STORAGE_PROVIDER=aws` (the default) and supply `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and `AWS_BUCKET_NAME`; or set `STORAGE_PROVIDER=r2` and supply `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME`. `R2_ENDPOINT` is optional and overrides the endpoint derived from the account ID. Only the selected provider's credentials are required.
+1. Start both servers against isolated test services using the instructions above.
+2. On `/`, drag or pick a file, expand **Security & Link Settings**, choose expiry, view limit, optional alias, and optional password, then click **Generate secure link**.
+3. Open **Show QR Code** to verify the PNG QR dialog.
+4. Open the generated share URL in a browser tab:
+   - Try submitting an empty or wrong password to verify inline error feedback.
+   - Verify the **Size** tile reads `Hidden` while locked.
+   - Unlock with the correct password to reveal metadata, preview/download buttons, and remaining views.
+   - Click **Preview** to render an image/video from the presigned storage URL, or **Download** to download it as an attachment.
+   - Repeat access until views are exhausted to observe the `Link unavailable` / `0 remaining` state and subsequent scheduled cleanup.
 
 ## Testing and Quality Assurance
 
-### Testing environment
+All live database, storage, and end-to-end checks were run in an **isolated test database (`MEDIA_SHARE_TEST`)** so the empty `MEDIA_SHARE` database remained untouched; test records, test R2 objects, and `MEDIA_SHARE_TEST` were removed afterward. No real credentials are committed or printed.
 
-- Frontend: Vite production build and ESLint using the dependencies declared in `frontend/package.json`.
-- Backend: Node.js built-in test runner and `node --check`; tests use in-memory configuration values and do not connect to MongoDB or object storage.
-- Environment examples: `frontend/.env.example` and `backend/.env.example`. No real credentials or production data were used.
+### Verified Checks
 
-### Frontend testing
+| Area | Check / Command | Result |
+| --- | --- | --- |
+| Backend unit tests | `node --test backend/test/*.test.js` (post-merge `067d69f`) | **PASS** — 13 passed, 0 failed (7 in `sharedFileService.test.js`, 6 in `storageConfig.test.js`) |
+| Backend syntax checks | `node --check` on `fileRoutes.js`, `FileStorageService.js`, `SharedFileService.js`, `fileToken.js` (plus prior 10-file check) | **PASS** |
+| Provider config switching | `getStorageConfig()` matrix + `config.js` startup with `STORAGE_PROVIDER=aws` (no creds) and `STORAGE_PROVIDER=gcs` | **PASS** — fails fast with exit code `1` and clear errors; defaults to AWS; accepts valid R2/AWS configs |
+| Frontend build & lint | `npm --prefix frontend run build && npm --prefix frontend run lint` (post-merge and after `DownloadPage.tsx` fixes) | **PASS** — TypeScript + Vite bundle and ESLint pass with 0 errors |
+| MongoDB Atlas (`MEDIA_SHARE_TEST`) | Connect, missing-field & `name` maxlength `ValidationError`, unique `token` duplicate `code=11000`, CRUD create/read/atomic `$inc` update/delete | **PASS** (7/7 checks; database dropped after testing) |
+| Live Cloudflare R2 (`STORAGE_PROVIDER=r2`) | `PutObject` + temp cleanup, presigned `GET` inline & attachment, `text/html` forced `attachment`, `DeleteObject` + post-delete `404`, blank key error, invalid credentials rejected (`InvalidArgument`) | **PASS** (7/7 checks; all test objects deleted) |
+| Live HTTP API | `/`, `/health`, Helmet & draft-7 `RateLimit-*` headers, CORS allow/deny, unknown route `404`, invalid token `400`, missing 5-char & 12-char tokens `404`, 13-char token `400`, missing file/bad expiry/negative `maxViews`/invalid alias/password > 72 chars `400`, oversized file `413`, upload + metadata + PNG QR + presigned preview/download + exhausted `410`, password-protected flow (redacted metadata, wrong password `401` with 0 view consumption, right password unlock & bytes, exhausted `410`), expired file `410`, cleanup deleting expired & exhausted DB docs + R2 objects, 0 leftover temp files | **PASS** (43/43 checks — initial test script used a 13-char missing token which returned `400`; 5-char and 12-char missing tokens were then confirmed `404`) |
+| Browser E2E (`http://localhost:15173` → `:18081` → `MEDIA_SHARE_TEST` → R2) | Upload page render, `/nonexist1234` error UI, `/this/is/not/a/route` 404, `qa-e2e.png` upload with alias/password/expiry/3 views, QR dialog PNG render (`192×192`), locked metadata redaction, unlock with password, R2 image preview (`457×457`) + view decrement (`3 → 2`), exhaustion state (`Link unavailable` / `0 remaining`), and `node-cron` auto-cleanup | **PASS** (after fixing 3 `DownloadPage.tsx` bugs below; 0 console errors & 0 failed network requests on re-verification) |
 
-- **Executed:** `cd frontend && npm run build` — passed after the TypeScript configuration fix; Vite produced the production bundle.
-- **Executed:** `cd frontend && npm run lint` — passed.
-- **Not executed:** Browser startup, route navigation, responsive behavior, form interactions, and frontend-to-API workflows were not manually or automatically tested. There is no frontend interaction test suite configured.
+### Blocked / Not Verified
 
-### Backend API and database testing
+- **Live AWS S3 operations:** **BLOCKED / NOT VERIFIED** — AWS credentials are intentionally not configured in this environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_BUCKET_NAME` are empty). Project currently uses Cloudflare R2; AWS configuration code and unit tests remain intact.
+- **Browser-initiated R2 download completion:** **BLOCKED / NOT VERIFIED in browser automation** — the automated browser sandbox blocked the cross-origin redirect from `r2.cloudflarestorage.com` back to `localhost`. Direct HTTP `GET` on the backend-generated presigned `attachment` URL was verified separately (`200`, `Content-Disposition: attachment`).
+- **Git history secret audit:** Only tracked filenames and current tracked content were checked (`backend/.env.example` and `frontend/.env.example` only; no obvious hardcoded secrets found). Full historical commit scanning was not performed.
 
-- **Backend automated tests:** `cd backend && node --test` — 6 passed, 0 failed. These tests cover AWS/R2 storage configuration selection and validation, not HTTP requests or storage operations.
-- **Syntax checks:** `node --check` passed for all 10 checked backend JavaScript files: the server entry point and the app, routes, controller, services, config, model, and scheduler modules.
-- **API routes:** Upload (`POST /api/files`), metadata (`GET /api/files/{token}`), content URL (`GET /api/files/{token}/content`), QR (`GET /api/files/{token}/qr`), and health endpoints were inspected in source but not exercised over HTTP.
-- **MongoDB:** Connectivity, create/read/update/delete operations, schema rejection, and database failure behavior were **not tested**. No database connection was made, and no data was changed.
-- **Authentication/authorization:** There is no user authentication or account CRUD; file access uses a share token and optional password. These behaviors were not verified through live requests.
+### Bugs Identified and Fixed
 
-### File storage and integration testing
+1. **Frontend TypeScript build configuration (`frontend/tsconfig.app.json`):** `"types": []` excluded Vite's `vite/client` declarations (`ImportMeta.env` and CSS imports). Updated to `"types": ["vite/client"]`; production build passes.
+2. **Silent wrong-password failure (`frontend/src/pages/DownloadPage.tsx`):** Because `GET /api/files/:token` returns HTTP `200` with `passwordVerified: false` on a wrong password, submitting an empty or incorrect password gave no feedback. Added `passwordError` state with `role="alert"` inline messages (`"Please enter the password."` / `"Incorrect password. Please try again."`) that clear on typing; verified in browser.
+3. **Locked share page displayed `Size · 0 B` (`frontend/src/pages/DownloadPage.tsx`):** Backend redacts `sizeBytes` to `0` while locked, which rendered as `0 B`. Now displays `"Hidden"` while locked and the real byte size once unlocked; verified in browser.
+4. **Header actions shown on missing-file error page (`frontend/src/pages/DownloadPage.tsx`):** `Copy URL` and `Show QR code` remained visible on `/nonexist1234`. Now hidden when `currentError && !currentMetadata`; verified in browser.
+5. **Committed merge conflict markers (`README.md`):** Resolved unresolved `<<<<<<< HEAD` / `=======` / `>>>>>>> origin/code0/sharing-reliability-improvements` markers left from merge `067d69f`.
 
-- **Configuration verified by tests:** AWS is selected by default; R2 selection, derived/custom endpoints, unsupported providers, and missing selected-provider settings are covered.
-- **AWS S3 and Cloudflare R2 operations:** Upload, retrieval, presigned URL access, and deletion were **not tested** against either provider; no live credentials or buckets were used.
-- **End-to-end workflows:** Upload through React → Express → MongoDB/object storage → share/download were **not tested**. No user data or production files were accessed or deleted.
+## Known Limitations
 
-### Bug identified and fixed
+- Live AWS S3 object operations are unverified because no AWS test credentials are configured.
+- Browser-initiated cross-origin file download completion was blocked by the browser automation sandbox's redirect policy (presigned download URLs were verified over HTTP).
+- No automated frontend unit/component/E2E test suite (e.g., Vitest/Playwright) is configured in `frontend/package.json`.
+- There are no user accounts or login sessions; share tokens act as bearer links with optional per-file passwords.
+- Minor UI details left unchanged to keep scope minimal:
+  - The upload page's view limit selector offers `1`, `3`, `10`, and `Unlimited` (no `2 views` option).
+  - The alias preview in `UploadPage.tsx` shows a random 5-character placeholder ID while newly created backend tokens are 12 characters.
+  - `DownloadPage.tsx` triggers downloads with `window.location.href = url` immediately before `loadMetadata()`, which can race with navigation cancellation if a browser aborts the request.
+  - `SharedFileController.js` contains an unused `DANGEROUS_MIME_TYPES` constant (the enforced check lives in `FileStorageService.js`).
 
-- The frontend TypeScript app configuration set `"types": []`, preventing Vite's client declarations from supplying `ImportMeta.env` and stylesheet side-effect module types. This caused the production build to fail. Setting it to `"types": ["vite/client"]` fixed the reported type errors; the subsequent production build passed.
+## Security and Repository Hygiene
 
-### Known limitations and final summary
+- Root `.gitignore` added to guard `.env`, `.env.*` (except `!.env.example`), `node_modules/`, `dist/`, `uploads/`, logs, and local/editor files, complementing `backend/.gitignore` and `frontend/.gitignore`.
+- Only `backend/.env.example` and `frontend/.env.example` exist among tracked environment files, containing placeholder/empty values only.
+- A regex scan of tracked files found no obvious hardcoded AWS keys, MongoDB credentials, or bucket URLs.
+- No production data was modified during testing.
 
-- Live MongoDB, AWS/R2, HTTP API, browser interaction, and end-to-end testing remain outstanding and require a confirmed isolated test environment.
-- The backend suite contains **6 automated test cases**. It passed on both runs (**12 passing test executions, 0 failed**). In final verification, the frontend build, frontend lint, and backend syntax checks also passed. The initial frontend build failed with the TypeScript declaration issue above and passed after the fix.
-- The tracked-path check found only `backend/.env.example` and `frontend/.env.example` among environment/credential-like filenames. This filename check does not inspect Git history or prove that secrets were never committed.
+## AI Development Experience — Code0 (`frigga.code0`)
 
-## AI Development Experience – Code0
+The entries below are grounded in the repository's `.code0/tasks/` plan notes, git commits, and verified test runs. No developer actions are fabricated where none were recorded.
 
-The entries below reflect Code0 activities confirmed in the project conversation and current repository. No independent developer verification is claimed where none was recorded.
+### 1. Adding Provider-Selectable Object Storage (AWS S3 & Cloudflare R2)
 
-### 1. Analyzing the existing application
+- **Development task:** Refactor storage configuration so the backend supports both AWS S3 and Cloudflare R2 via `STORAGE_PROVIDER` without modifying application code (`06c0535`, plan `6b2804351b66acaa64cf8fdd`).
+- **How Code0 assisted:** Created `backend/src/config/storageConfig.js`, updated `FileStorageService.js` and `migrate-to-s3.js` to consume the shared AWS SDK v3 client config, added `backend/test/storageConfig.test.js`, and documented `STORAGE_PROVIDER`, `AWS_*`, and `R2_*` variables in `.env.example` and `README.md`.
+- **What I independently reviewed/verified:** Reviewed `storageConfig.js` and `FileStorageService.js`; executed `node --test backend/test/storageConfig.test.js` (6/6 passed), startup failure checks (`STORAGE_PROVIDER=aws` missing creds and `gcs` invalid both exited `1`), and live Cloudflare R2 upload, presigned `GET` (inline/attachment/dangerous MIME), `DeleteObject` + `404`, and invalid-credential rejection. Live AWS S3 remains unverified (no credentials configured).
+- **Actual final outcome:** AWS S3 remains the default provider, Cloudflare R2 works live via S3-compatible configuration with derived or custom endpoints, and no extra npm dependencies were added.
 
-- **Task:** Understand the existing frontend/backend structure, dependencies, and configuration before proposing changes.
-- **Code0 assistance:** Inspected the project tree, READMEs, and package manifests.
-- **My independent verification:** No separate developer verification was recorded; this was a read-only analysis.
-- **Outcome:** Identified a React/Vite TypeScript client and an Express/Mongoose API using S3-compatible object storage. No project files were changed for this activity.
+### 2. Sharing and Upload Reliability Improvements
 
-### 2. Tracing the frontend sharing workflow
+- **Development task:** Prevent stale download-page state across token changes, add access/cleanup regression tests, retry failed object cleanup, strengthen generated tokens while keeping legacy compatibility, and add upload progress/cancellation (`7e77461`, merged in `067d69f`, plan `6b280d121e966c2ba1d62315`).
+- **How Code0 assisted:** Keyed `DownloadFilePage` by token with request IDs, preserved MongoDB records when `deleteQuietly` fails in `SharedFileService.cleanupExpiredAndExhausted`, added `fileToken.js` (12-char tokens + collision retry + legacy 5-char regex), added `client.ts` XHR progress/cancellation support, and wrote 7 tests in `backend/test/sharedFileService.test.js`.
+- **What I independently reviewed/verified:** After merging into `main`, ran all 13 backend unit tests (`13/13` passed), `node --check` on the 4 changed backend files, `frontend` build/lint, live API token-length checks (`5-char=404`, `12-char=404`, `13-char=400`), live cleanup tests, and browser E2E testing on `UploadPage` and `DownloadPage`.
+- **Actual final outcome:** All 5 reliability improvements are integrated and passing unit/live checks; browser QA caught 3 UI/functional edge cases in `DownloadPage.tsx` (silent wrong password, `0 B` locked size, error-page header buttons), which were subsequently fixed and re-verified.
 
-- **Task:** Follow how users upload files and open shared links.
-- **Code0 assistance:** Reviewed `App.tsx`, `UploadPage.tsx`, `DownloadPage.tsx`, and the frontend API helpers.
-- **My independent verification:** No separate developer verification was recorded; Code0 traced these flows through the source.
-- **Outcome:** Mapped upload settings, QR/link sharing, password entry, preview, and download interactions.
+### 3. Fixing the Frontend TypeScript Production Build & Initial QA Doc
 
-### 3. Tracing backend APIs and persistence
+- **Development task:** Resolve TypeScript errors blocking `npm run build` and record initial evidence-based QA status (`187d42e`, plan `6b2814ee1e966c2ba1d6288b`).
+- **How Code0 assisted:** Diagnosed `"types": []` in `frontend/tsconfig.app.json` excluding `vite/client` declarations (`ImportMeta.env` and CSS side-effect imports), updated it to `"types": ["vite/client"]`, and added the initial Testing and QA section to `README.md`.
+- **What I independently reviewed/verified:** Re-ran `npm --prefix frontend run build` and `npm --prefix frontend run lint` on the merged codebase and again after subsequent `DownloadPage.tsx` fixes; both pass with 0 errors.
+- **Actual final outcome:** Frontend production build and ESLint pass cleanly with zero runtime behavior changes from the tsconfig fix.
 
-- **Task:** Understand how file API requests, metadata, storage, and expiry cleanup are handled.
-- **Code0 assistance:** Traced the Express routes through controllers and services to the Mongoose model, object storage, and cleanup scheduler.
-- **My independent verification:** No separate developer verification was recorded; Code0 checked the API summary against the backend source.
-- **Outcome:** Mapped upload, metadata, content-access, and QR endpoints; MongoDB stores file metadata, while the object store holds file bytes.
+### 4. Assessment README & Security/Repository Hygiene Review
 
-### 4. Adding provider-selectable object storage
-
-- **Task:** Support AWS S3 and Cloudflare R2 through `STORAGE_PROVIDER`.
-<<<<<<< HEAD
-- **Code0 assistance:** Updated provider configuration, the shared AWS SDK v3 S3 client, the storage migration script, provider tests, and environment documentation.
-- **My independent verification:** No separate developer-run verification was recorded. Code0 ran `cd backend && node --test` (6 tests passed) and the planned backend syntax checks; live AWS/R2 operations were not tested.
-- **Outcome:** AWS remains the default and R2 can be selected with provider-specific configuration and an account-derived or custom endpoint. No new dependency was added.
-
-### 5. Fixing the frontend TypeScript production build
-
-- **Task:** Resolve TypeScript errors blocking the Vite production build.
-- **Code0 assistance:** Identified that the app TypeScript configuration excluded Vite's client declarations and enabled `vite/client` types.
-- **My independent verification:** No separate developer-run verification was recorded. Code0 reran `cd frontend && npm run build`, which passed and generated the production bundle.
-- **Outcome:** The build now type-checks Vite environment variables and CSS side-effect imports; this compile-time change does not add runtime functionality.
-=======
-- **Code0 assistance:** Refactored shared storage configuration and the AWS SDK v3 client, added provider-configuration tests, and documented the environment setup.
-- **Verification:** Checked the implementation and examples against the backend configuration and storage-service callers. `cd backend && node --test` passed all 6 tests, and the planned JavaScript syntax checks passed.
-- **Outcome:** AWS remains the default; R2 uses the S3-compatible API, provider-specific configuration validation, and an account-derived or custom endpoint. Live provider operations were not tested because no cloud credentials were used.
-
-### 5. Improving sharing and upload reliability
-
-- **Task:** Prevent stale share-page state, make storage cleanup retryable, retain compatibility while strengthening new link tokens, and add upload progress/cancellation.
-- **Code0 assistance:** Isolated the download page by token, added backend access/cleanup/token regression tests, preserved metadata when object deletion fails, and implemented progress and cancellation in the upload flow.
-- **Verification:** `cd backend && node --test` passed 13 tests and `cd frontend && npm run lint` passed. The frontend build remains blocked by missing `ImportMeta.env` declarations and the unresolved `./index.css` import in the existing frontend setup.
-- **Outcome:** Existing five-character links remain accepted; new links use 12-character tokens with duplicate-key retry. Cleanup can retry failed object deletions. Upload cancellation stops the browser request but may race server-side completion, which the UI communicates.
->>>>>>> origin/code0/sharing-reliability-improvements
+- **Development task:** Complete root `README.md` coverage, assess repository hygiene, and clearly distinguish verified results from unverified/blocked checks (`187d42e`, plan `6b2816891e966c2ba1d6297d`).
+- **How Code0 assisted:** Drafted structured architecture, setup, limitation, and QA sections in `README.md` and checked tracked `.env` files and `.gitignore` coverage, flagging the missing root `.gitignore`.
+- **What I independently reviewed/verified:** Found and resolved committed merge conflict markers in `README.md` (lines 192–214 from merge `067d69f`), added a root `.gitignore`, verified tracked files contain only `.env.example` templates with no obvious secrets, and updated `README.md` with actual live MongoDB Atlas (`MEDIA_SHARE_TEST`), Cloudflare R2, HTTP API, and browser E2E evidence.
+- **Actual final outcome:** Documentation is conflict-free, accurate, and separates verified evidence from blocked items (live AWS S3 and sandbox-blocked browser download redirect).
