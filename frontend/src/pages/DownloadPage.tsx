@@ -54,7 +54,10 @@ const ShareQrDialog = lazy(() =>
 export function DownloadPage() {
   const params = useParams()
   const token = params.token || ""
+  return <DownloadFilePage key={token} token={token} />
+}
 
+function DownloadFilePage({ token }: { token: string }) {
   const [metadata, setMetadata] = useState<FileMetadataResponse | null>(null)
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(true)
@@ -65,61 +68,60 @@ export function DownloadPage() {
   const [contentError, setContentError] = useState("")
   const [previewUrl, setPreviewUrl] = useState("")
   const [qrOpen, setQrOpen] = useState(false)
-  const hasMetadata = useRef(false)
+  const metadataRequest = useRef(0)
+  const contentRequest = useRef(0)
 
-  const countdown = useCountdown(metadata?.expiryTime)
-  const shareUrl = metadata?.shareUrl ?? shareUrlForToken(token)
-  const isImage = metadata?.contentType?.startsWith("image/") ?? false
-  const isVideo = metadata?.contentType?.startsWith("video/") ?? false
-  const locked = metadata?.passwordProtected && !metadata.passwordVerified
-  const viewsProgress = calculateViewProgress(metadata)
+  const currentMetadata = metadata
+  const currentLoading = loading
+  const currentError = error
+  const countdown = useCountdown(currentMetadata?.expiryTime)
+  const shareUrl = currentMetadata?.shareUrl ?? shareUrlForToken(token)
+  const isImage = currentMetadata?.contentType?.startsWith("image/") ?? false
+  const isVideo = currentMetadata?.contentType?.startsWith("video/") ?? false
+  const locked =
+    currentMetadata?.passwordProtected && !currentMetadata.passwordVerified
+  const viewsProgress = calculateViewProgress(currentMetadata)
 
   const statusText = useMemo(() => {
-    if (!metadata) {
+    if (!currentMetadata) {
       return "Checking link"
     }
 
-    if (!metadata.available) {
+    if (!currentMetadata.available) {
       return "Unavailable"
     }
 
-    if (metadata.remainingViews < 0) {
+    if (currentMetadata.remainingViews < 0) {
       return "Unlimited views"
     }
 
-    return metadata.remainingViews === 1
+    return currentMetadata.remainingViews === 1
       ? "1 view left"
-      : `${metadata.remainingViews} views left`
-  }, [metadata])
+      : `${currentMetadata.remainingViews} views left`
+  }, [currentMetadata])
 
   const loadMetadata = useCallback(
     async (nextPassword = password) => {
-      const isUnlocking = hasMetadata.current;
-      if (isUnlocking) {
-        setUnlocking(true)
-      } else {
-        setLoading(true)
-      }
+      const requestId = ++metadataRequest.current
+      setUnlocking(true)
       setError("")
 
       try {
         const nextMetadata = await getFileMetadata(token, nextPassword)
+        if (requestId !== metadataRequest.current) return
         setMetadata(nextMetadata)
-        hasMetadata.current = true
       } catch (metadataError) {
+        if (requestId !== metadataRequest.current) return
         setError(errorMessage(metadataError))
       } finally {
-        if (isUnlocking) {
-          setUnlocking(false)
-        } else {
-          setLoading(false)
-        }
+        if (requestId === metadataRequest.current) setUnlocking(false)
       }
     },
     [password, token]
   )
 
   async function loadContent(download: boolean) {
+    const requestId = ++contentRequest.current
     if (download) {
       setDownloadLoading(true)
     } else {
@@ -129,6 +131,7 @@ export function DownloadPage() {
 
     try {
       const { url } = await fetchFileContent(token, { password, download })
+      if (requestId !== contentRequest.current) return
 
       if (download) {
         window.location.href = url
@@ -139,36 +142,38 @@ export function DownloadPage() {
 
       await loadMetadata(password)
     } catch (contentFetchError) {
+      if (requestId !== contentRequest.current) return
       setContentError(errorMessage(contentFetchError))
     } finally {
-      if (download) {
-        setDownloadLoading(false)
-      } else {
-        setPreviewLoading(false)
+      if (requestId === contentRequest.current) {
+        if (download) {
+          setDownloadLoading(false)
+        } else {
+          setPreviewLoading(false)
+        }
       }
     }
   }
 
   useEffect(() => {
     let active = true
+    const requestId = ++metadataRequest.current
+    contentRequest.current += 1
 
     async function run() {
-      setLoading(true)
-      setError("")
-
       try {
         const nextMetadata = await getFileMetadata(token, "")
-        if (!active) {
+        if (!active || requestId !== metadataRequest.current) {
           return
         }
         setMetadata(nextMetadata)
       } catch (metadataError) {
-        if (!active) {
+        if (!active || requestId !== metadataRequest.current) {
           return
         }
         setError(errorMessage(metadataError))
       } finally {
-        if (active) {
+        if (active && requestId === metadataRequest.current) {
           setLoading(false)
         }
       }
@@ -178,13 +183,10 @@ export function DownloadPage() {
 
     return () => {
       active = false
+      metadataRequest.current += 1
+      contentRequest.current += 1
     }
   }, [token])
-
-  // No more URL.revokeObjectURL needed since we use real URLs now.
-  useEffect(() => {
-    // keeping empty effect or removing it
-  }, [previewUrl])
 
   async function handleCopyUrl() {
     const copied = await copyText(shareUrl)
@@ -235,16 +237,16 @@ export function DownloadPage() {
         <div className="grid flex-1 gap-12 py-6 lg:grid-cols-[1.1fr_0.9fr] lg:items-start lg:py-10">
           <section className="order-2 grid gap-6 lg:order-1">
             <div className="min-h-[420px] rounded-xl border bg-card p-5 shadow-sm sm:p-6 md:p-8">
-              {loading && <DownloadMainSkeleton />}
+              {currentLoading && <DownloadMainSkeleton />}
 
-              {!loading && error && (
+              {!currentLoading && currentError && (
                 <Alert variant="destructive">
                   <AlertTitle>Error loading file</AlertTitle>
-                  <AlertDescription>{error}</AlertDescription>
+                  <AlertDescription>{currentError}</AlertDescription>
                 </Alert>
               )}
 
-              {!loading && !error && locked && (
+              {!currentLoading && !currentError && locked && (
                 <EmptyState
                   icon={<KeyRound className="size-8" />}
                   title="Password required"
@@ -272,11 +274,11 @@ export function DownloadPage() {
                   </EmptyState>
                 )}
 
-              {!loading &&
-                !error &&
-                metadata &&
+              {!currentLoading &&
+                !currentError &&
+                currentMetadata &&
                 !locked &&
-                !metadata.available && (
+                !currentMetadata.available && (
                   <EmptyState
                     icon={<Clock3 className="size-8" />}
                     title="Link unavailable"
@@ -284,18 +286,18 @@ export function DownloadPage() {
                   />
                 )}
 
-              {!loading &&
-                !error &&
-                metadata &&
+              {!currentLoading &&
+                !currentError &&
+                currentMetadata &&
                 !locked &&
-                metadata.available && (
+                currentMetadata.available && (
                   <div className="space-y-6">
                     <div className="flex min-h-[280px] items-center justify-center rounded-xl bg-muted/20 p-2 text-center sm:p-5">
                       {previewUrl ? (
                         <div className="w-full overflow-hidden rounded-lg">
                           {isImage && (
                             <img
-                              alt={metadata.name ?? "Preview"}
+                              alt={currentMetadata.name ?? "Preview"}
                               className="max-h-[460px] w-full object-contain"
                               src={previewUrl}
                             />
@@ -374,9 +376,9 @@ export function DownloadPage() {
             </div>
           </section>
 
-          {loading ? (
+          {currentLoading ? (
             <DownloadAsideSkeleton />
-          ) : error && !metadata ? (
+          ) : currentError && !currentMetadata ? (
             <aside className="order-1 rounded-xl border border-destructive/20 bg-destructive/5 p-5 shadow-sm sm:p-6 md:p-8 lg:order-2">
               <Badge variant="destructive">Unavailable</Badge>
               <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl text-foreground">
@@ -391,18 +393,18 @@ export function DownloadPage() {
               <div className="mb-3 flex flex-wrap gap-2">
               <Badge
                 variant={
-                  metadata?.available === false ? "destructive" : "secondary"
+                  currentMetadata?.available === false ? "destructive" : "secondary"
                 }
               >
                 {statusText}
               </Badge>
-              {metadata?.alias && (
-                <Badge variant="outline">{metadata.alias}</Badge>
+              {currentMetadata?.alias && (
+                <Badge variant="outline">{currentMetadata.alias}</Badge>
               )}
             </div>
 
             <h1 className="wrap-break-words text-2xl font-semibold tracking-tight sm:text-3xl">
-              {metadata?.name ?? "Protected file"}
+              {currentMetadata?.name ?? "Protected file"}
             </h1>
 
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -419,7 +421,7 @@ export function DownloadPage() {
                 icon={<Shield className="size-4" />}
                 label="Access"
                 value={
-                  metadata?.passwordProtected
+                  currentMetadata?.passwordProtected
                     ? "Password protected"
                     : "Public link"
                 }
@@ -428,7 +430,7 @@ export function DownloadPage() {
                 icon={<FileUp className="size-4" />}
                 label="Size"
                 value={
-                  metadata ? formatBytes(metadata.sizeBytes) : "Checking..."
+                  currentMetadata ? formatBytes(currentMetadata.sizeBytes) : "Checking..."
                 }
               />
               <InfoTile
@@ -444,7 +446,7 @@ export function DownloadPage() {
               />
             </dl>
 
-            {metadata && metadata.maxViews > 0 && (
+            {currentMetadata && currentMetadata.maxViews > 0 && (
               <div className="mt-6 rounded-lg border border-border/60 bg-muted/20 p-3">
                 <div className="mb-2 flex items-center justify-between gap-3">
                   <p className="text-sm font-medium text-muted-foreground">
@@ -452,17 +454,17 @@ export function DownloadPage() {
                   </p>
                   <p
                     className={`rounded-md border px-2 py-1 text-sm font-semibold ${
-                      metadata.remainingViews <= 2
+                      currentMetadata.remainingViews <= 2
                         ? "border-destructive/40 bg-destructive/10 text-destructive"
                         : "border-border/60 bg-background text-muted-foreground"
                     }`}
                   >
-                    {metadata.remainingViews} remaining
+                    {currentMetadata.remainingViews} remaining
                   </p>
                 </div>
                 <Progress
                   className={`h-2 ${
-                    metadata.remainingViews <= 2
+                    currentMetadata.remainingViews <= 2
                       ? "[&_[data-slot=progress-indicator]]:bg-destructive"
                       : ""
                   }`}
@@ -478,7 +480,7 @@ export function DownloadPage() {
       <Suspense fallback={null}>
         <ShareQrDialog
           open={qrOpen}
-          qrCodeUrl={metadata?.qrCodeUrl ?? ""}
+          qrCodeUrl={currentMetadata?.qrCodeUrl ?? ""}
           shareUrl={shareUrl}
           title="Share this file"
           onOpenChange={setQrOpen}

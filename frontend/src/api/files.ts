@@ -1,4 +1,4 @@
-import { apiRequest, getPublicBaseUrl } from "@/api/client"
+import { apiRequest, apiUpload, getPublicBaseUrl } from "@/api/client"
 import type {
   ExpiryOption,
   FileMetadataResponse,
@@ -15,7 +15,10 @@ export type UploadPayload = {
   password?: string
 }
 
-export async function uploadFile(payload: UploadPayload) {
+export async function uploadFile(
+  payload: UploadPayload,
+  options: { signal?: AbortSignal; onProgress?: (progress: number) => void } = {}
+) {
   const body = new FormData()
   body.append("file", payload.file)
   body.append("expiry", payload.expiry)
@@ -29,10 +32,7 @@ export async function uploadFile(payload: UploadPayload) {
     body.append("password", payload.password.trim())
   }
 
-  return apiRequest<FileUploadResponse>("/api/files", {
-    method: "POST",
-    body,
-  })
+  return apiUpload<FileUploadResponse>("/api/files", body, options)
 }
 
 export async function getFileMetadata(token: string, password?: string) {

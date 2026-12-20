@@ -10,6 +10,7 @@ import {
   lazy,
   useCallback,
   useMemo,
+  useRef,
   useState,
   type DragEvent,
 } from "react"
@@ -40,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Progress } from "@/components/ui/progress"
 import type { ExpiryOption, FileUploadResponse } from "@/types/files"
 import { useCountdown } from "@/hooks/use-countdown"
 import { formatBytes, errorMessage } from "@/lib/utils"
@@ -80,10 +82,12 @@ export function UploadPage() {
   const [password, setPassword] = useState("")
   const [dragActive, setDragActive] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
   const [error, setError] = useState("")
   const [result, setResult] = useState<FileUploadResponse | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
   const [previewToken] = useState(() => randomAlias())
+  const uploadController = useRef<AbortController | null>(null)
 
   const countdown = useCountdown(result?.expiryTime)
   const shareUrl = result?.shareUrl ?? ""
@@ -97,6 +101,9 @@ export function UploadPage() {
 
     setUploading(true)
     setError("")
+    setUploadProgress(0)
+    const controller = new AbortController()
+    uploadController.current = controller
 
     try {
       const response = await uploadFile({
@@ -105,15 +112,26 @@ export function UploadPage() {
         maxViews: parseInt(maxViews, 10),
         alias,
         password,
+      }, {
+        signal: controller.signal,
+        onProgress: setUploadProgress,
       })
 
       setResult(response)
       setQrOpen(false)
       toast.success("Short link generated")
     } catch (uploadError) {
-      setError(errorMessage(uploadError))
+      if (uploadError instanceof DOMException && uploadError.name === "AbortError") {
+        setError("Upload stopped. The server may still finish processing it; check before retrying.")
+      } else {
+        setError(errorMessage(uploadError))
+      }
     } finally {
+      if (uploadController.current === controller) {
+        uploadController.current = null
+      }
       setUploading(false)
+      setUploadProgress(0)
     }
   }, [alias, expiry, maxViews, password, selectedFile])
 
@@ -206,6 +224,7 @@ export function UploadPage() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={uploading}
                           onClick={() => setSelectedFile(null)}
                           title="Remove file"
                           aria-label="Remove file"
@@ -341,21 +360,40 @@ export function UploadPage() {
                       )}
 
                       <div className="mt-2 border-t pt-4">
-                        <Button
-                          className="w-full sm:w-auto"
-                          size="lg"
-                          disabled={uploading}
-                          onClick={handleUpload}
-                        >
-                          {uploading ? (
-                            <>
-                              <Loader2 className="mr-2 size-4 animate-spin" />
-                              Uploading...
-                            </>
-                          ) : (
-                            "Generate secure link"
+                        <div className="flex flex-wrap items-center gap-3">
+                          <Button
+                            className="w-full sm:w-auto"
+                            size="lg"
+                            disabled={uploading}
+                            onClick={handleUpload}
+                          >
+                            {uploading ? (
+                              <>
+                                <Loader2 className="mr-2 size-4 animate-spin" />
+                                Uploading {uploadProgress}%
+                              </>
+                            ) : (
+                              "Generate secure link"
+                            )}
+                          </Button>
+                          {uploading && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="lg"
+                              onClick={() => uploadController.current?.abort()}
+                            >
+                              Cancel upload
+                            </Button>
                           )}
-                        </Button>
+                        </div>
+                        {uploading && (
+                          <Progress
+                            className="mt-3 h-2"
+                            value={uploadProgress}
+                            aria-label="Upload progress"
+                          />
+                        )}
                       </div>
                     </div>
                   )}

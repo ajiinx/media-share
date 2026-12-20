@@ -46,18 +46,20 @@ export const FileStorageService = {
   },
 
   async deleteQuietly(storageKey) {
-    if (!storageKey) return;
+    if (!storageKey) return false;
     try {
       const command = new DeleteObjectCommand({
         Bucket: storage.bucketName,
         Key: storageKey,
       });
       await s3.send(command);
+      return true;
     } catch (err) {
       console.warn(
         `Failed to delete ${storage.provider} object ${storageKey}:`,
         err.message,
       );
+      return false;
     }
   },
 

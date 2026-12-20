@@ -1,22 +1,10 @@
 import bcrypt from "bcrypt";
-import crypto from "crypto";
 import path from "path";
 import fs from "fs";
 import SharedFile from "../models/SharedFile.js";
 import { FileStorageService } from "./FileStorageService.js";
 import { config } from "../config/config.js";
-
-const TOKEN_LENGTH = 5;
-const TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-
-function generateUniqueToken() {
-  let token = "";
-  for (let i = 0; i < TOKEN_LENGTH; i++) {
-    const randomIndex = crypto.randomInt(0, TOKEN_ALPHABET.length);
-    token += TOKEN_ALPHABET[randomIndex];
-  }
-  return token;
-}
+import { generateFileToken } from "../utils/fileToken.js";
 
 function normalizeAlias(alias) {
   if (!alias || alias.trim() === "") return null;
@@ -125,12 +113,12 @@ export const SharedFileService = {
     const normalizedMaxViews = maxViews == null ? 1 : Math.max(0, maxViews);
     
     // Generate unique token
-    let token;
-    let exists = true;
-    while (exists) {
-      token = generateUniqueToken();
-      const existingToken = await SharedFile.findOne({ token }).lean();
-      exists = !!existingToken;
+    let token = generateFileToken();
+    const existingToken = await SharedFile.findOne({ token }).lean();
+    if (existingToken) {
+      do {
+        token = generateFileToken();
+      } while (await SharedFile.findOne({ token }).lean());
     }
 
     const normalizedAlias = normalizeAlias(alias);
@@ -158,7 +146,24 @@ export const SharedFileService = {
         currentViews: 0
       });
       
-      const saved = await sharedFile.save();
+      let saved;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          saved = await sharedFile.save();
+          break;
+        } catch (err) {
+          const duplicateToken =
+            err.code === 11000 &&
+            (err.keyPattern?.token ||
+              err.keyValue?.token ||
+              err.message?.includes("token_1"));
+          if (!duplicateToken || attempt >= 4) throw err;
+
+          token = generateFileToken();
+          sharedFile.token = token;
+        }
+      }
+
       console.log(`Stored temporary file sizeBytes=${storedObject.sizeBytes} expiresAt=${expiryTime}`);
       return toUploadResponse(saved);
     } catch (err) {
@@ -285,14 +290,18 @@ export const SharedFileService = {
       ]
     });
 
+    let cleanedCount = 0;
     for (const file of filesToCleanup) {
-      await FileStorageService.deleteQuietly(file.storageKey);
+      const deleted = await FileStorageService.deleteQuietly(file.storageKey);
+      if (!deleted) continue;
+
       await SharedFile.deleteOne({ _id: file._id });
+      cleanedCount += 1;
     }
 
-    if (filesToCleanup.length > 0) {
-      console.log(`Cleaned up ${filesToCleanup.length} temporary files`);
+    if (cleanedCount > 0) {
+      console.log(`Cleaned up ${cleanedCount} temporary files`);
     }
-    return filesToCleanup.length;
+    return cleanedCount;
   }
 };

@@ -6,6 +6,7 @@ const API_BASE_URL = config.API_BASE_URL?.replace(/\/$/, "")
 console.log("API Base URL:", API_BASE_URL)
 
 const DEFAULT_TIMEOUT_MS = 15000
+const DEFAULT_UPLOAD_TIMEOUT_MS = 120000
 
 export class ApiClientError extends Error {
   status: number
@@ -26,6 +27,102 @@ export class ApiClientError extends Error {
 type RequestOptions = RequestInit & {
   parseAs?: "json" | "blob" | "void"
   timeoutMs?: number
+}
+
+type UploadRequestOptions = {
+  signal?: AbortSignal
+  timeoutMs?: number
+  onProgress?: (progress: number) => void
+}
+
+export function apiUpload<T>(
+  path: string,
+  body: FormData,
+  {
+    signal,
+    timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+    onProgress,
+  }: UploadRequestOptions = {}
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open("POST", `${API_BASE_URL}${path}`)
+    xhr.timeout = timeoutMs
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", abortRequest)
+    }
+
+    const abortRequest = () => xhr.abort()
+
+    if (signal?.aborted) {
+      reject(new DOMException("Upload cancelled.", "AbortError"))
+      return
+    }
+
+    signal?.addEventListener("abort", abortRequest, { once: true })
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(Math.round((event.loaded / event.total) * 100))
+      }
+    }
+
+    xhr.onload = () => {
+      cleanup()
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(toUploadApiError(xhr))
+        return
+      }
+
+      try {
+        const json = JSON.parse(xhr.responseText)
+        if (
+          json &&
+          typeof json === "object" &&
+          "success" in json &&
+          "data" in json
+        ) {
+          resolve(json.data as T)
+          return
+        }
+        resolve(json as T)
+      } catch {
+        reject(new ApiClientError("The server returned an invalid response.", xhr.status))
+      }
+    }
+
+    xhr.onerror = () => {
+      cleanup()
+      reject(new ApiClientError("Unable to reach the server right now.", 0))
+    }
+
+    xhr.ontimeout = () => {
+      cleanup()
+      reject(new ApiClientError("The request took too long. Please try again.", 408))
+    }
+
+    xhr.onabort = () => {
+      cleanup()
+      reject(new DOMException("Upload cancelled.", "AbortError"))
+    }
+
+    xhr.send(body)
+  })
+}
+
+function toUploadApiError(xhr: XMLHttpRequest) {
+  try {
+    const body = JSON.parse(xhr.responseText) as ApiError & {
+      validationErrors?: Record<string, string>
+    }
+    return new ApiClientError(
+      body.message ?? body.error ?? `Request failed (${xhr.status})`,
+      xhr.status,
+      body.validationErrors ?? {}
+    )
+  } catch {
+    return new ApiClientError(`Request failed (${xhr.status})`, xhr.status)
+  }
 }
 
 export async function apiRequest<T>(
