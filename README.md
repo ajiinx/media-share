@@ -87,6 +87,8 @@ Express API (Helmet, CORS, rate-limit, express-validator, Multer)
 
 ## Installation Instructions
 
+**Prerequisites:** Node.js 20+, npm 10+, a MongoDB database (local or Atlas), and a Cloudflare R2 or AWS S3 bucket.
+
 1. Clone the repository and enter the project directory.
 2. Install backend dependencies:
    ```bash
@@ -97,6 +99,10 @@ Express API (Helmet, CORS, rate-limit, express-validator, Multer)
    ```bash
    cd ../frontend
    npm install
+   ```
+4. Return to the project root:
+   ```bash
+   cd ..
    ```
 
 ## Environment Variable Configuration
@@ -110,7 +116,7 @@ Copy each `.env.example` file to `.env` and fill in your own test/local values. 
 | `PORT` | No (default `8081`) | Express server port |
 | `NODE_ENV` | No (default `development`) | Runtime environment (`development` includes error stacks) |
 | `MONGO_URI` | Yes | MongoDB connection string (use an isolated test database for QA) |
-| `APP_PUBLIC_BASE_URL` | Yes | Allowed frontend origin(s) for CORS and generated share URLs (comma-separated) |
+| `APP_PUBLIC_BASE_URL` | Yes | Frontend origin for CORS and generated share URLs (use a single origin with no trailing slash, e.g. `http://localhost:5173`) |
 | `APP_API_BASE_URL` | Yes | Public base URL of the backend API (used in metadata/QR URLs) |
 | `APP_MAX_FILE_SIZE` | No (default `52428800`) | Max upload size in bytes (example uses `10485760`, 10 MB) |
 | `APP_CLEANUP_CRON` | No (default `0 */2 * * * *`) | 6-field `node-cron` schedule (with seconds) for cleanup |
@@ -137,21 +143,32 @@ VITE_NODE_ENV=development
 
 ## Running Frontend and Backend
 
-1. Configure a disposable/test MongoDB database and a test Cloudflare R2 or AWS S3 bucket in `backend/.env`.
-2. Start the backend:
+1. Create both environment files from the templates:
+   ```bash
+   cp backend/.env.example backend/.env
+   cp frontend/.env.example frontend/.env
+   ```
+2. Fill in `backend/.env` with your MongoDB URI (`MONGO_URI`) and credentials for the selected storage provider (`STORAGE_PROVIDER=r2` with `R2_*`, or `STORAGE_PROVIDER=aws` with `AWS_*`). Keep `APP_PUBLIC_BASE_URL=http://localhost:5173` (no trailing slash) and `APP_API_BASE_URL=http://localhost:8081`.
+3. Fill in `frontend/.env` with:
+   ```env
+   VITE_API_BASE_URL=http://localhost:8081
+   VITE_PUBLIC_BASE_URL=http://localhost:5173
+   VITE_NODE_ENV=development
+   ```
+4. Start the backend **from inside `backend/`** (so `dotenv` loads `.env` and Multer uses `backend/uploads/temp`):
    ```bash
    cd backend
    npm run dev
    ```
    (Use `npm start` for a non-watching Node process.)
-3. In a second terminal, start the frontend:
+5. In a second terminal, start the frontend:
    ```bash
    cd frontend
    npm run dev
    ```
-4. Open `http://localhost:5173` in a browser.
+6. Open `http://localhost:5173` in a browser.
 
-Health checks: `GET /health` and `GET /`.
+Health checks: `GET http://localhost:8081/health` and `GET http://localhost:8081/`.
 
 ### API Summary
 
