@@ -5,6 +5,7 @@ import { body, param, validationResult } from "express-validator";
 import { rateLimit } from "express-rate-limit";
 import { SharedFileController } from "../controllers/SharedFileController.js";
 import { config } from "../config/config.js";
+import { isValidFileToken } from "../utils/fileToken.js";
 
 // Ensure a temp directory for multer
 const tempDir = "uploads/temp";
@@ -47,7 +48,9 @@ const uploadValidation = [
 ];
 
 const tokenValidation = [
-  param("token").isString().matches(/^[A-Za-z0-9]{5}$/).withMessage("Invalid token format"),
+  param("token")
+    .custom(isValidFileToken)
+    .withMessage("Invalid token format"),
   validateRequest
 ];
 
